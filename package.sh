@@ -2,7 +2,7 @@
 #
 # Builds VideoOptimizer.app from the SwiftPM executable and wraps it in a DMG.
 #
-# By default this bundles a self-contained ffmpeg/ffprobe (see scripts/bundle-runtime.py)
+# By default this bundles a self-contained ffmpeg/ffprobe (built from source by scripts/build-ffmpeg.sh)
 # so the DMG works standalone with no Homebrew dependency. Pass --no-ffmpeg to skip that
 # and ship the app without it (it will then fall back to /opt/homebrew/bin at runtime,
 # same as a debug build).
@@ -78,20 +78,18 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 PLIST
 
 if [ "$BUNDLE_FFMPEG" = "1" ]; then
-    SYSTEM_FFMPEG="$(command -v ffmpeg || true)"
-    SYSTEM_FFPROBE="$(command -v ffprobe || true)"
-    if [ -z "$SYSTEM_FFMPEG" ] || [ -z "$SYSTEM_FFPROBE" ]; then
-        echo "==> No system ffmpeg/ffprobe found — building without a bundled runtime"
-        echo "    (install with 'brew install ffmpeg' to produce a self-contained DMG)"
-        BUNDLE_FFMPEG=0
-    else
-        echo "==> Bundling ffmpeg ($SYSTEM_FFMPEG) and its libraries"
-        cp "$SYSTEM_FFMPEG" "$APP/Contents/Resources/bin/ffmpeg"
-        cp "$SYSTEM_FFPROBE" "$APP/Contents/Resources/bin/ffprobe"
-        chmod +x "$APP/Contents/Resources/bin/ffmpeg" "$APP/Contents/Resources/bin/ffprobe"
-        python3 scripts/bundle-runtime.py "$APP"
-        cp THIRD_PARTY_LICENSES.md "$APP/Contents/Resources/"
+    # Built from pinned sources for macOS 14 with every codec linked statically (Homebrew's
+    # ffmpeg and dylibs need macOS 26). Reuses an existing build; `make clean-tools` forces a rebuild.
+    if [ ! -x .tools/bin/ffmpeg ] || [ ! -x .tools/bin/ffprobe ]; then
+        echo "==> Building ffmpeg from source (a few minutes)"
+        scripts/build-ffmpeg.sh
     fi
+    echo "==> Bundling .tools/bin/ffmpeg and ffprobe"
+    cp .tools/bin/ffmpeg .tools/bin/ffprobe "$APP/Contents/Resources/bin/"
+    chmod +x "$APP/Contents/Resources/bin/ffmpeg" "$APP/Contents/Resources/bin/ffprobe"
+    cp THIRD_PARTY_LICENSES.md "$APP/Contents/Resources/"
+    mkdir -p "$APP/Contents/Resources/licenses"
+    cp licenses/* "$APP/Contents/Resources/licenses/"
 fi
 
 if [ "$BUNDLE_FFMPEG" = "0" ]; then
@@ -101,6 +99,19 @@ This build does not bundle ffmpeg — the app falls back to /opt/homebrew/bin/ff
 Run package.sh without --no-ffmpeg (and with ffmpeg on PATH) to bundle it.
 NOTE
 fi
+
+echo "==> Verifying every binary runs on the documented minimum macOS"
+MIN_MACOS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APP/Contents/Info.plist")"
+while IFS= read -r f; do
+    file "$f" | grep -q 'Mach-O' || continue
+    minos="$(otool -l "$f" | awk '/minos/{print $2; exit}')"
+    if [ "$(printf '%s\n%s\n' "$minos" "$MIN_MACOS" | sort -V | tail -1)" != "$MIN_MACOS" ]; then
+        echo "error: $f needs macOS $minos but the app claims $MIN_MACOS" >&2; exit 1
+    fi
+    bad="$(otool -L "$f" | tail -n +2 | awk '{print $1}' | grep -vE '^(/usr/lib/|/System/|@rpath/)' || true)"
+    [ -z "$bad" ] || { echo "error: $f links non-system libraries: $bad" >&2; exit 1; }
+    echo "    ok (minos $minos): ${f#$APP/}"
+done < <(find "$APP" -type f)
 
 echo "==> Signing (ad-hoc)"
 codesign --force --deep --sign - "$APP"

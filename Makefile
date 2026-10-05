@@ -1,4 +1,7 @@
-.PHONY: build test test-planning package clean
+.PHONY: tools clean-tools build test test-planning package clean
+
+tools:
+	scripts/build-ffmpeg.sh
 
 build:
 	swift build
@@ -11,6 +14,9 @@ test-planning:
 
 package:
 	./package.sh
+
+clean-tools:
+	rm -rf .tools .tools-build
 
 clean:
 	rm -rf .build dist

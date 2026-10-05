@@ -3,6 +3,27 @@
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/). Every entry here
 also has a full write-up in [GitHub Releases](https://github.com/wasim-osman/VideoOptimizer/releases).
 
+## [1.10.1] — 2026-10-05
+
+### Fixed
+- **The release DMG did not actually run on macOS 14 or 15**, despite the README and Info.plist
+  saying it did. Every bundled binary (ffmpeg, ffprobe and all 18 dylibs) came from Homebrew,
+  which compiles against the newest macOS, and each one declared a minimum of macOS 26. This
+  affects every release from 1.1.0 to 1.10.0. ffmpeg is now built from pinned, checksummed sources
+  (`scripts/build-ffmpeg.sh`) with every codec library linked statically for macOS 14, so the
+  bundle contains just `ffmpeg` and `ffprobe` and they depend on system libraries only.
+  `package.sh` now fails the build if any binary needs a newer macOS than the app claims, or
+  links anything outside `/usr/lib` and `/System`.
+
+### Changed
+- The bundled ffmpeg no longer includes libvpx (VP8/VP9 encoding), LAME (MP3 encoding) or OpenSSL;
+  the app uses none of them. VP9 and MP3 decoding still work.
+
+Verified: every encoder the app uses (x264, x265 incl. 10-bit, SVT-AV1, Opus, both VideoToolbox
+encoders), libvmaf and dav1d decoding, run from the packaged `.app` with an empty environment;
+all 137 tests pass against the new build. Not tested on a real macOS 14 or 15 machine (none was
+available); the claim rests on the binaries' declared minimum OS and the system-libraries-only check.
+
 ## [1.10.0] — 2026-10-03
 
 ### Added

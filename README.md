@@ -79,10 +79,7 @@ brew install ffmpeg   # only needed to produce a self-contained DMG; see below
 make package          # builds, tests, and writes dist/VideoOptimizer-<version>.dmg
 ```
 
-`make package` bundles whatever `ffmpeg`/`ffprobe` it finds on `PATH` into the app (see
-[Bundling ffmpeg](#bundling-ffmpeg)). Without Homebrew's ffmpeg installed, it builds a
-smaller DMG that falls back to `/opt/homebrew/bin` at runtime instead — same as running from
-`swift build` directly. Force that explicitly with `./package.sh <version> --no-ffmpeg`.
+`make package` builds ffmpeg from pinned sources the first time (a few minutes, into `.tools/`; `make tools` does just that), bundles it into the app, and verifies the result. Force that explicitly with `./package.sh <version> --no-ffmpeg`.
 
 Or just run the pieces:
 
@@ -212,30 +209,22 @@ cancellation, and a machine-readable progress stream.
 `BinaryLocator` looks for `ffmpeg`/`ffprobe` in `Contents/Resources/bin/` first and falls
 back to `/opt/homebrew/bin`, so the same code path works whether or not a build bundles them.
 
-**Release DMGs bundle Homebrew's ffmpeg**, made relocatable by
-[`scripts/bundle-runtime.py`](scripts/bundle-runtime.py): it copies every dylib the binary
-depends on into `Contents/Resources/lib/` and rewrites the load commands to
-`@executable_path`/`@loader_path`, so the result runs with no Homebrew on the machine at all
-(verified by moving the built app to a fresh location with `PATH` and `DYLD_LIBRARY_PATH`
-stripped and running a real encode through it).
+**Release DMGs bundle an ffmpeg built from source for macOS 14.** Homebrew's ffmpeg and its
+libraries are compiled against the newest macOS (every one of them reports a minimum of 26),
+so bundling them would silently break the documented macOS 14+ requirement; v1.0.0–v1.10.0 did
+exactly that. [`scripts/build-ffmpeg.sh`](scripts/build-ffmpeg.sh) instead downloads pinned,
+checksummed sources for x264, x265, SVT-AV1, Opus, dav1d, libvmaf and ffmpeg, builds each
+static with `MACOSX_DEPLOYMENT_TARGET=14.0`, and links them into one `ffmpeg` and one `ffprobe`
+that depend only on system libraries (no dylibs to relocate). The script, and `package.sh`
+again over the finished `.app`, fail the build if any binary needs a newer macOS than the app
+claims or links anything outside `/usr/lib` and `/System`.
 
-This is a deliberate departure from the original spec, which called for a single **static**
-ffmpeg binary built from source. That is still the better end state — it is what avoids the
-`com.apple.security.cs.disable-library-validation` entitlement a hardened-runtime, notarised
-build would need — but compiling x264 + x265 + SVT-AV1 + ffmpeg from source is a multi-hour
-undertaking with real toolchain risk, and the reason to prefer it does not apply yet, since
-this app has no Developer ID to notarise with. Bundling Homebrew's dynamically-linked build
-gets to "the DMG works standalone" today; revisit for a true static build once notarisation
-is pursued.
-
-**This bundling has real licensing consequences.** ffmpeg built with `--enable-gpl` links
-x264 and x265, both GPL. Redistributing that binary — statically or dynamically linked makes
-no difference — carries GPL obligations. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)
-for exactly what is bundled, at what version, under what licence, with each project's licence
-text in [`licenses/`](licenses/). This is also why the app cannot ship on the Mac App Store.
-
-Building with `./package.sh --no-ffmpeg` skips all of this and produces a smaller DMG that
-requires a system ffmpeg instead.
+Not included compared with Homebrew's build: libvpx and LAME encoders (the app never uses
+them; VP9 and MP3 *decoding* still work), and OpenSSL (no network access is needed).
+The app is ad-hoc signed only, as there is no Developer ID to notarise with. The build is GPL
+because it includes x264 and x265, so see [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md); it
+is not suitable for the Mac App Store. `./package.sh --no-ffmpeg` skips all of this and needs
+a system ffmpeg instead.
 
 ## Licence
 

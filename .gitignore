@@ -7,3 +7,6 @@ dist/
 # Local screen captures. gui2.png is a full-desktop grab containing a private
 # meeting and client material — it must not be published.
 *.png
+.tools/
+.tools-build/
+.tools-src/
