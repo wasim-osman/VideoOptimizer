@@ -125,8 +125,8 @@ public struct EncodePlanner: Sendable {
                     qualityOffset: settings.qualityOffset
                 )
                 presetArgs = encoderKind == .av1
-                    ? ["-preset", "6", "-threads", "0"]
-                    : ["-preset", "medium", "-threads", "0"]
+                    ? ["-preset", "4", "-threads", "0"]
+                    : ["-preset", "slow", "-threads", "0"]
                 if encoderKind == .x265 {
                     x265Params = "aq-mode=3:psy-rd=2.0:psy-rdoq=1.0:deblock=-1,-1:frame-threads=0"
                 }
@@ -152,7 +152,7 @@ public struct EncodePlanner: Sendable {
                     qualityOffset: settings.qualityOffset
                 )
                 switch encoderKind {
-                case .av1: presetArgs = ["-preset", "5", "-threads", "0"]
+                case .av1: presetArgs = ["-preset", "3", "-threads", "0"]
                 default:   presetArgs = ["-preset", "slow", "-threads", "0"]
                 }
                 if encoderKind == .x265 {
@@ -182,7 +182,9 @@ public struct EncodePlanner: Sendable {
         args += hwAccelArgs
         args += [
             "-i", inputURL.path,
-            "-map", "0:v:0",
+            // Uppercase V excludes attached pictures/cover art, which some MKVs place
+            // among the video streams and which must never become the encoded video.
+            "-map", "0:V:0",
         ]
 
         if settings.keepAudio {
@@ -251,6 +253,19 @@ public struct EncodePlanner: Sendable {
                 args += ["-c:a:\(i)", "copy"]
             case .transcode(let codec, let bitrate):
                 args += ["-c:a:\(i)", codec, "-b:a:\(i)", String(bitrate)]
+                // libopus refuses any channel layout outside the Vorbis order it
+                // uses by default: e.g. a 5.1(side) E-AC-3 track fails the whole
+                // encode with "Invalid channel layout 5.1(side) for specified
+                // mapping family -1". Forcing the Vorbis layout for the channel
+                // count lets ffmpeg remap it (a no-op when it already matches).
+                if codec == "libopus",
+                   let layout = AudioRules.vorbisLayoutName(forChannels: stream.channels) {
+                    // Use -filter:a:N, not the -af:a:N alias: ffmpeg 8.x drops the
+                    // stream specifier in that alias and applies the filter to every
+                    // audio stream — including ones set to `copy`, which then fail
+                    // with "Filtering and streamcopy cannot be used together".
+                    args += ["-filter:a:\(i)", "aformat=channel_layouts=\(layout)"]
+                }
             }
         }
         // No audio tracks: silence is the default; nothing to do.
@@ -305,11 +320,14 @@ public struct EncodePlanner: Sendable {
 
     /// VideoToolbox decode flags.
     ///
-    /// Zero-copy (frames left in GPU memory) is only available when nothing downstream
-    /// needs to read them on the CPU — that means a hardware encode and no software
-    /// filters. Otherwise the frames must be downloaded, and the download format has to
-    /// carry the source's bit depth: NV12 is 8-bit, so a 10-bit or HDR source needs P010
-    /// or the extra depth is thrown away before the encoder ever sees it.
+    /// A hardware encode with no software filters lets ffmpeg keep compatible frames on
+    /// the GPU on its own — `-hwaccel_output_format` is deliberately omitted there.
+    /// It takes a *pixel format name*, so "videotoolbox" (an accelerator, not a format)
+    /// is rejected with "Unrecognised hwaccel output format" on every fast encode.
+    /// When a filter has to read frames on the CPU they must be downloaded, and the
+    /// download format has to carry the source's bit depth: NV12 is 8-bit, so a 10-bit
+    /// or HDR source needs P010LE or the extra depth is thrown away before the encoder
+    /// ever sees it.
     private func decodeHwaccelArgs(
         for media: MediaInfo,
         encoderIsHardware: Bool,
@@ -320,14 +338,12 @@ public struct EncodePlanner: Sendable {
         // mismatching pixel format" — so anything else decodes in software.
         guard Self.isChromaSubsampled420(media.video.pixFmt) else { return [] }
 
-        let outputFormat: String
         if encoderIsHardware && !needsSoftwareFrames {
-            outputFormat = "videotoolbox"
-        } else {
-            let isDeep = media.video.bitDepth > 8 || media.video.isHDR
-            outputFormat = isDeep ? "p010" : "nv12"
+            return ["-hwaccel", "videotoolbox"]
         }
-        return ["-hwaccel", "videotoolbox", "-hwaccel_output_format", outputFormat]
+        let isDeep = media.video.bitDepth > 8 || media.video.isHDR
+        return ["-hwaccel", "videotoolbox", "-hwaccel_output_format",
+                isDeep ? "p010le" : "nv12"]
     }
 
     /// Whether ffprobe's `pix_fmt` names a 4:2:0 layout, the only chroma subsampling
@@ -349,13 +365,13 @@ public struct EncodePlanner: Sendable {
     /// VideoToolbox's `-q:v` is a 0…100 quality scale where HIGHER means better quality
     /// (confirmed empirically: q=65 yields a larger file than q=50). It is NOT a CRF,
     /// so the ladder's values and its 10…40 clamp do not apply here.
-    static let fastQuality = 55
-    static let balancedQuality = 70
+    static let fastQuality = 78
+    static let balancedQuality = 82
     /// Below Fast's own value: Smallest's whole point is prioritising size, and
     /// hardware HEVC is never as bit-efficient as software x265/AV1 at a given
     /// visual quality — this leans harder into "smaller" to partially compensate,
     /// not a claim that it will match the software path's compression.
-    static let smallestHardwareQuality = 42
+    static let smallestHardwareQuality = 74
 
     /// Applies the user's quality offset to a VideoToolbox quality value.
     /// The offset is expressed in CRF steps, where negative means better quality;

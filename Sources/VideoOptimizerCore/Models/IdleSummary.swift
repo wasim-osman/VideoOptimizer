@@ -49,6 +49,15 @@ public enum IdleSummary {
         return ""
     }
 
+    /// Whether `detail(for:)` is an error/refusal message that should be shown in the
+    /// copyable error field. Success summaries and empty details are not errors.
+    public static func detailIsError(for jobs: [Job]) -> Bool {
+        guard jobs.contains(where: { $0.state == .succeeded }) == false else { return false }
+        if jobs.contains(where: { $0.state == .failed && !$0.error.isEmpty }) { return true }
+        if jobs.contains(where: { ($0.state == .alreadyOptimized || $0.state == .discardedAsBlob) && !$0.error.isEmpty }) { return true }
+        return false
+    }
+
     private static func formatBytes(_ bytes: Int64) -> String {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file

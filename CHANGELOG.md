@@ -3,6 +3,20 @@
 Format loosely follows [Keep a Changelog](https://keepachangelog.com/). Every entry here
 also has a full write-up in [GitHub Releases](https://github.com/wasim-osman/VideoOptimizer/releases).
 
+## [1.11.0] — 2026-12-02
+
+### Changed
+- **Visually-lossless quality targets.** CRF ladders lowered by ~5 steps at every resolution (x265 1080p 21 → 16, x264 19 → 15, AV1 30 → 23), slower presets (x265 `slow`, SVT-AV1 4/3), Apple media engine quality raised (Fast 78, Balanced 82, Smallest 74). Heavy-grain and talking-head content no longer get a bit-saving CRF bump. Expect noticeably larger files and slower encodes; the post-flight guard may refuse more already-compressed sources.
+- **Queue list.** With two or more files, the window lists every file with its own progress bar: waiting files say "Waiting", the running one shows its percentage and whether the media engine or software is encoding, finished ones fill green.
+
+### Fixed
+- Cover art stored as extra "video" streams in MKVs no longer replaces the real video during planning (`attached_pic` skipped, `-map 0:V:0`).
+- Opus transcodes of layouts like 5.1(side) no longer fail with EINVAL (explicit `aformat` layout remap, per-stream `-filter:a:N`).
+- Fast mode no longer passes the invalid `-hwaccel_output_format videotoolbox`.
+- Error messages are selectable with a copy button.
+
+142 tests passing.
+
 ## [1.10.1] — 2026-10-05
 
 ### Fixed

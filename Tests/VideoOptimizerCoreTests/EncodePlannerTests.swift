@@ -96,7 +96,59 @@ struct EncodePlannerTests {
 
     @Test("the video stream is always mapped first")
     func videoMappedFirst() {
-        #expect(plan(Fixtures.h264_1080p()).arguments.values(after: "-map").first == "0:v:0")
+        #expect(plan(Fixtures.h264_1080p()).arguments.values(after: "-map").first == "0:V:0")
+    }
+
+    // MARK: - Audio codec compatibility
+
+    /// A real failure from a DDP5.1 MKV: E-AC-3 at 768k over six channels is above the
+    /// 128k/channel ceiling, so it is transcoded to libopus — whose encoder rejects the
+    /// source's 5.1(side) layout with EINVAL and writes no output at all.
+    @Test("an Opus transcode remaps a non-Vorbis channel layout")
+    func opusTranscodeNormalizesChannelLayout() {
+        var media = Fixtures.h264_1080p(path: "/tmp/vo-tests/surround.mkv")
+        Fixtures.addSubtitle(&media, codec: "hdmv_pgs_subtitle")   // forces MKV → libopus
+        media.audios[0].codecName = "eac3"
+        media.audios[0].channels = 6
+        media.audios[0].channelLayout = "5.1(side)"
+        media.audios[0].bitrate = 768_000
+
+        let args = plan(media).arguments
+        #expect(args.value(after: "-c:a:0") == "libopus")
+        #expect(args.value(after: "-filter:a:0") == "aformat=channel_layouts=5.1")
+    }
+
+    @Test("the Opus layout filter targets the right output audio stream")
+    func opusLayoutFilterUsesOutputAudioIndex() {
+        var media = Fixtures.h264_1080p(path: "/tmp/vo-tests/two-audio.mkv")
+        Fixtures.addSubtitle(&media, codec: "hdmv_pgs_subtitle")
+        media.audios[0].codecName = "aac"
+        media.audios[0].channels = 2
+        media.audios[0].channelLayout = "stereo"
+        media.audios[0].bitrate = 128_000                         // copied
+        Fixtures.addAudio(&media, codec: "eac3", channels: 6, bitrate: 768_000)
+        media.audios[1].channelLayout = "5.1(side)"               // transcoded to libopus
+
+        let args = plan(media).arguments
+        #expect(args.value(after: "-c:a:0") == "copy")
+        #expect(args.value(after: "-c:a:1") == "libopus")
+        #expect(args.contains("-filter:a:0") == false)
+        #expect(args.value(after: "-filter:a:1") == "aformat=channel_layouts=5.1")
+    }
+
+    @Test("a copied or AAC-transcoded track gets no Opus layout filter")
+    func nonOpusAudioHasNoLayoutFilter() {
+        var media = Fixtures.h264_1080p()
+        media.audios[0].codecName = "aac"
+        media.audios[0].channels = 2
+        media.audios[0].channelLayout = "stereo"
+        media.audios[0].bitrate = 128_000
+        #expect(plan(media).arguments.contains("-filter:a:0") == false)
+
+        Fixtures.addAudio(&media, codec: "flac", channels: 6, bitrate: 2_000_000)
+        let args = plan(media).arguments
+        #expect(args.value(after: "-c:a:1") == "aac")
+        #expect(args.contains("-filter:a:1") == false)
     }
 
     // MARK: - Conflict policy
@@ -129,19 +181,19 @@ struct EncodePlannerTests {
         // reads the ladder rung directly with no content adjustment.
         let args = plan(Fixtures.h264_1080p(bitrate: 6_000_000)) { $0.encoderMode = .balanced }.arguments
         #expect(args.value(after: "-c:v") == "libx265")
-        #expect(args.value(after: "-crf") == "21")
+        #expect(args.value(after: "-crf") == "16")
     }
 
     /// Pins the grain threshold, which is easy to shift by accident: anything above
     /// 2x the codec's norm BPP is treated as grainy and given +2 CRF. Note this
     /// catches ordinary high-bitrate camera footage too (12 Mbit/s 1080p = 0.19 bpp).
-    @Test("a high-bitrate source is treated as grainy and spends fewer bits")
+    @Test("a high-bitrate source gets the same CRF, never fewer bits")
     func grainySourceGetsHigherCRF() {
         let ordinary = plan(Fixtures.h264_1080p(bitrate: 6_000_000)) { $0.encoderMode = .balanced }
         let grainy = plan(Fixtures.h264_1080p(bitrate: 12_000_000)) { $0.encoderMode = .balanced }
         let ordinaryCRF = Int(ordinary.arguments.value(after: "-crf") ?? "0") ?? 0
         let grainyCRF = Int(grainy.arguments.value(after: "-crf") ?? "0") ?? 0
-        #expect(grainyCRF == ordinaryCRF + 2)
+        #expect(grainyCRF == ordinaryCRF, "grain must never cost quality")
     }
 
     @Test("an explicit H.264 choice is honoured")
@@ -317,9 +369,10 @@ struct EncodePlannerTests {
 
     // MARK: - Hardware decode vs software filters
 
-    /// `-hwaccel_output_format videotoolbox` keeps frames on the GPU. Software filters
-    /// such as scale and yadif cannot read those without an explicit hwdownload.
-    @Test("hardware surfaces are not combined with software filters")
+    /// A software filter (scale, yadif) must be fed downloaded frames, never GPU
+    /// surfaces. The download format is a real pixel format name — ffmpeg takes
+    /// `-hwaccel_output_format` as a pix_fmt, so "videotoolbox" is not valid there.
+    @Test("software filters get downloaded frames, not GPU surfaces")
     func hwSurfacesVsSoftwareFilters() {
         let args = plan(Fixtures.hevc_hdr10_2160p()) {
             $0.encoderMode = .balanced
@@ -327,10 +380,20 @@ struct EncodePlannerTests {
             $0.outputResolution = .p1080      // forces a scale filter
         }.arguments
 
-        let filters = args.value(after: "-vf") ?? ""
-        guard args.value(after: "-hwaccel_output_format") == "videotoolbox", !filters.isEmpty else { return }
-        #expect(filters.contains("hwdownload") || filters.contains("_vt"),
-                "software filter '\(filters)' cannot read GPU surfaces without hwdownload")
+        #expect((args.value(after: "-vf") ?? "").isEmpty == false)
+        let format = args.value(after: "-hwaccel_output_format")
+        #expect(format == "p010le" || format == "nv12",
+                "a software filter needs a downloaded pixel format, got \(format ?? "none")")
+    }
+
+    /// ffmpeg warns "Unrecognised hwaccel output format: videotoolbox" when given
+    /// an accelerator name where a pixel format belongs. A hardware encode needs no
+    /// explicit output format — ffmpeg passes compatible frames straight through.
+    @Test("a hardware encode never passes an invalid hwaccel output format")
+    func hardwareEncodeHasNoHwaccelOutputFormat() {
+        let args = plan(Fixtures.h264_1080p()) { $0.encoderMode = .fast }.arguments
+        #expect(args.value(after: "-hwaccel") == "videotoolbox")
+        #expect(args.value(after: "-hwaccel_output_format") == nil)
     }
 
     /// nv12 is an 8-bit format — using it to ingest a 10-bit source throws away a bit depth
@@ -347,8 +410,8 @@ struct EncodePlannerTests {
         }.arguments
 
         if args.value(after: "-pix_fmt") == "yuv420p10le" {
-            #expect(args.value(after: "-hwaccel_output_format") != "nv12",
-                    "nv12 is 8-bit; a 10-bit source would be truncated then padded back")
+            #expect(args.value(after: "-hwaccel_output_format") == "p010le",
+                    "nv12 is 8-bit; p010 is not a pixel format name")
         }
     }
 

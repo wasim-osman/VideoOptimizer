@@ -14,6 +14,25 @@ public struct AudioRules: Sendable {
 
     public init() {}
 
+    /// libopus validates the input channel layout against the Vorbis ordering it uses
+    /// for mapping family -1/1. Layouts that are perfectly valid in an E-AC-3/TrueHD
+    /// source — 5.1(side), 4.0, and others — make the encoder fail with EINVAL
+    /// ("Invalid channel layout ... for specified mapping family -1"). This is the
+    /// matching Vorbis layout for a given channel count, used to remap before encoding.
+    public static func vorbisLayoutName(forChannels channels: Int) -> String? {
+        switch channels {
+        case 1: return "mono"
+        case 2: return "stereo"
+        case 3: return "3.0"
+        case 4: return "quad"
+        case 5: return "5.0"
+        case 6: return "5.1"
+        case 7: return "6.1"
+        case 8: return "7.1"
+        default: return nil
+        }
+    }
+
     /// Spec §3.2:
     ///   copy  if codec in {aac, opus, ac3, eac3} and bitrate_per_channel < 128k
     ///   transcode to AAC 192k stereo / 384k 5.1 (Opus if mkv) for lossless/large codecs

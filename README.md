@@ -6,7 +6,7 @@ Drop a video file on the window and it is re-encoded to the smallest file that i
 visually indistinguishable from the source, at the source resolution by default.
 No dialogs, no settings to get right first.
 
-> **Status:** the encoding core is complete and covered by 137 tests. The release DMG bundles
+> **Status:** the encoding core is complete and covered by 142 tests. The release DMG bundles
 > its own ffmpeg — no Homebrew or system install required — but the app itself is not yet
 > code-signed or notarised. See [Installation](#installation) and
 > [Known limitations](#known-limitations). Full version history in
@@ -85,7 +85,7 @@ Or just run the pieces:
 
 ```sh
 make build            # swift build
-make test             # 137 tests
+make test             # 142 tests
 swift run VideoOptimizerCLI <file> [fast|balanced|smallest] --encode
 ```
 
@@ -166,7 +166,7 @@ quotes and parentheses need no escaping.
 ## Testing
 
 ```sh
-make test             # all 137
+make test             # all 142
 make test-planning    # pure logic only, no subprocesses
 ```
 

@@ -25,26 +25,26 @@ public struct CRFLadder: Sendable {
         let h = max(height, 1)
         switch encoder {
         case .x264:
-            if h <= 480 { return 17 }
-            if h <= 720 { return 18 }
-            if h <= 1080 { return 19 }
-            if h <= 1440 { return 20 }
-            if h <= 2160 { return 21 }
-            return 22
+            if h <= 480 { return 13 }
+            if h <= 720 { return 14 }
+            if h <= 1080 { return 15 }
+            if h <= 1440 { return 16 }
+            if h <= 2160 { return 17 }
+            return 18
         case .x265:
-            if h <= 480 { return 19 }
-            if h <= 720 { return 20 }
-            if h <= 1080 { return 21 }
-            if h <= 1440 { return 22 }
-            if h <= 2160 { return 23 }
-            return 25
+            if h <= 480 { return 14 }
+            if h <= 720 { return 15 }
+            if h <= 1080 { return 16 }
+            if h <= 1440 { return 17 }
+            if h <= 2160 { return 18 }
+            return 19
         case .av1:
-            if h <= 480 { return 26 }
-            if h <= 720 { return 28 }
-            if h <= 1080 { return 30 }
-            if h <= 1440 { return 32 }
-            if h <= 2160 { return 34 }
-            return 36
+            if h <= 480 { return 20 }
+            if h <= 720 { return 22 }
+            if h <= 1080 { return 23 }
+            if h <= 1440 { return 24 }
+            if h <= 2160 { return 26 }
+            return 28
         case .videoToolbox:
             return 65   // VideoToolbox -q:v scale, not CRF
         }
@@ -53,10 +53,10 @@ public struct CRFLadder: Sendable {
     /// Content adjustments applied on top of the base ladder (spec §2.3 table).
     public func adjustedCRF(base: Int, profile: ContentProfile) -> Int {
         switch profile {
-        case .heavyGrain:   return base + 2
+        case .heavyGrain:   return base  // grain is detail; never starve it of bits
         case .animation:    return base - 1
         case .screenCapture:return base - 2
-        case .talkingHead:  return base + 1
+        case .talkingHead:  return base
         case .general:      return base
         }
     }

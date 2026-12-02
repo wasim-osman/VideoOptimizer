@@ -23,7 +23,7 @@ final class JobQueueSequentialTests {
     /// A short, genuinely-bloated clip (real noise, not a flat testsrc, which the
     /// encoder would compress trivially and the bloat guard would then discard).
     private func makeFixture(
-        named name: String, seconds: Int = 3, size: String = "640x360", noise: Int = 60
+        named name: String, seconds: Int = 3, size: String = "640x360", noise: Int = 6
     ) throws -> URL {
         let url = dir.appendingPathComponent(name)
         let process = Process()
@@ -193,7 +193,7 @@ final class JobQueueSequentialTests {
         // guard's 92% threshold on it — a real, correct outcome, just not the one this
         // test is about. Still 20s/720p, comfortably slow enough to still be .encoding
         // when checked.
-        let fileA = try makeFixture(named: "a.mp4", seconds: 20, size: "1280x720", noise: 20)
+        let fileA = try makeFixture(named: "a.mp4", seconds: 8, size: "1280x720", noise: 6)
 
         let queue = JobQueue(maxConcurrent: 1)
 

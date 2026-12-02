@@ -116,6 +116,7 @@ public actor JobQueue {
         // Plan
         update(id) { $0.state = .planning }
         let plan = EncodePlanner().plan(media: media, settings: currentSettings, forceEncode: job.forceEncode)
+        update(id) { $0.encoderName = plan.encoderUsed }
         switch plan.outcome {
         case .alreadyOptimized(let reason), .sourceTooSmall(let reason):
             update(id) {

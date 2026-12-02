@@ -240,13 +240,19 @@ final class MainViewController: NSViewController, NSMenuItemValidation {
             }
 
             let overall = jobs.reduce(0.0) { $0 + $1.progress } / Double(jobs.count)
-            dropZone.show(.init(headline: headline, detail: parts.joined(separator: " · "), progress: overall))
+            dropZone.show(.init(headline: headline, detail: parts.joined(separator: " · "), progress: overall,
+                                rows: jobs.count > 1 ? jobs.map(Self.queueRow) : []))
             return
         }
 
         announceDrainIfNeeded()
-        dropZone.show(.init(headline: IdleSummary.headline(for: jobs), detail: IdleSummary.detail(for: jobs),
-                            progress: nil, lifetimeCaption: lifetimeCaption()))
+        dropZone.show(.init(
+            headline: IdleSummary.headline(for: jobs),
+            detail: IdleSummary.detail(for: jobs),
+            progress: nil,
+            lifetimeCaption: lifetimeCaption(),
+            detailIsError: IdleSummary.detailIsError(for: jobs)
+        ))
     }
 
     /// Folds every newly-succeeded job's before/after sizes into the persisted lifetime
@@ -280,6 +286,33 @@ final class MainViewController: NSViewController, NSMenuItemValidation {
         let formatter = ByteCountFormatter()
         formatter.countStyle = .file
         return formatter.string(fromByteCount: bytes)
+    }
+
+    /// One list row per job: waiting jobs say so, the running one shows its own percentage
+    /// and which encoder is doing the work.
+    private static func queueRow(_ job: Job) -> DropZoneView.Row {
+        let name = job.inputURL.lastPathComponent
+        let engine = job.encoderName.contains("videotoolbox") ? "Media engine"
+            : job.encoderName.isEmpty ? "" : "Software"
+        switch job.state {
+        case .queued:
+            return .init(name: name, status: "Waiting", progress: 0, kind: .waiting)
+        case .probing, .planning:
+            return .init(name: name, status: "Analysing…", progress: 0, kind: .working)
+        case .encoding:
+            let pct = String(format: "%.0f%%", job.progress * 100)
+            return .init(name: name, status: engine.isEmpty ? pct : "\(engine) · \(pct)", progress: job.progress, kind: .working)
+        case .succeeded:
+            return .init(name: name, status: "Done", progress: 1, kind: .done)
+        case .alreadyOptimized:
+            return .init(name: name, status: "Already optimised", progress: 0, kind: .done)
+        case .discardedAsBlob:
+            return .init(name: name, status: "Skipped (not smaller)", progress: 0, kind: .failed)
+        case .cancelled:
+            return .init(name: name, status: "Cancelled", progress: 0, kind: .failed)
+        case .failed:
+            return .init(name: name, status: "Failed", progress: 0, kind: .failed)
+        }
     }
 
     private static func isActive(_ state: JobState) -> Bool {

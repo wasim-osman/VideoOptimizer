@@ -29,16 +29,16 @@ struct CRFLadderTests {
     @Test("boundary heights land on the expected rung")
     func boundaryHeights() {
         // 1080 belongs to the 1080 rung; 1081 must fall to the next one up.
-        #expect(ladder.baseCRF(for: 1080, encoder: .x265) == 21)
-        #expect(ladder.baseCRF(for: 1081, encoder: .x265) == 22)
-        #expect(ladder.baseCRF(for: 720, encoder: .x265) == 20)
+        #expect(ladder.baseCRF(for: 1080, encoder: .x265) == 16)
+        #expect(ladder.baseCRF(for: 1081, encoder: .x265) == 17)
+        #expect(ladder.baseCRF(for: 720, encoder: .x265) == 15)
     }
 
     @Test("content adjustments move in the right direction")
     func contentAdjustments() {
         let base = ladder.baseCRF(for: 1080, encoder: .x265)
-        #expect(ladder.adjustedCRF(base: base, profile: .heavyGrain) > base,
-                "grain is expensive and perceptually forgiving — spend fewer bits")
+        #expect(ladder.adjustedCRF(base: base, profile: .heavyGrain) == base,
+                "grain is detail; starving it of bits is an artefact, so no bump")
         #expect(ladder.adjustedCRF(base: base, profile: .screenCapture) < base,
                 "flat screen content shows artefacts badly — spend more bits")
         #expect(ladder.adjustedCRF(base: base, profile: .animation) < base)

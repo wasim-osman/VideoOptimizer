@@ -13,7 +13,19 @@ final class DropZoneView: NSView {
         var lifetimeCaption: String = ""  // shown in the same strip as the progress bar,
                                            // only when progress is nil — the two never
                                            // both apply at once
+        var detailIsError: Bool = false
+        /// Per-file queue rows; non-empty switches the view from the single status line to a list.
+        var rows: [Row] = []
     }
+
+    struct Row: Equatable {
+        enum Kind: Equatable { case waiting, working, done, failed }
+        var name: String
+        var status: String
+        var progress: Double   // 0…1
+        var kind: Kind
+    }
+
 
     var onDrop: (([URL]) -> Void)?
     var onClick: (() -> Void)?
@@ -25,6 +37,8 @@ final class DropZoneView: NSView {
     private var display = Display(headline: "Drop video files here", detail: "", progress: nil)
     private let settingsButton = NSButton()
     private let stopButton = NSButton()
+    private let errorTextField = NSTextField()
+    private let copyErrorButton = NSButton()
     private var pendingSingleClick: DispatchWorkItem?
 
     override init(frame frameRect: NSRect) {
@@ -33,6 +47,7 @@ final class DropZoneView: NSView {
         registerForDraggedTypes([.fileURL])
         configureSettingsButton()
         configureStopButton()
+        configureErrorField()
     }
 
     /// Shown only while a job is actually running — the menu item and ⌘. still work
@@ -95,6 +110,55 @@ final class DropZoneView: NSView {
         onSettingsButtonTapped?()
     }
 
+    private func configureErrorField() {
+        errorTextField.translatesAutoresizingMaskIntoConstraints = false
+        errorTextField.isEditable = false
+        errorTextField.isSelectable = true
+        errorTextField.isBordered = false
+        errorTextField.drawsBackground = false
+        errorTextField.lineBreakMode = .byTruncatingTail
+        errorTextField.maximumNumberOfLines = 2
+        errorTextField.cell?.wraps = true
+        errorTextField.cell?.isScrollable = false
+        errorTextField.font = .systemFont(ofSize: 11, weight: .regular)
+        errorTextField.textColor = .systemRed
+        errorTextField.alignment = .center
+        errorTextField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        errorTextField.isHidden = true
+
+        copyErrorButton.translatesAutoresizingMaskIntoConstraints = false
+        copyErrorButton.isBordered = false
+        copyErrorButton.bezelStyle = .regularSquare
+        copyErrorButton.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy Error")?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .regular))
+        copyErrorButton.imageScaling = .scaleProportionallyUpOrDown
+        copyErrorButton.contentTintColor = .secondaryLabelColor
+        copyErrorButton.toolTip = "Copy error"
+        copyErrorButton.target = self
+        copyErrorButton.action = #selector(copyErrorText)
+        copyErrorButton.isHidden = true
+
+        addSubview(errorTextField)
+        addSubview(copyErrorButton)
+        NSLayoutConstraint.activate([
+            copyErrorButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -30),
+            copyErrorButton.centerYAnchor.constraint(equalTo: centerYAnchor, constant: -32),
+            copyErrorButton.widthAnchor.constraint(equalToConstant: 20),
+            copyErrorButton.heightAnchor.constraint(equalToConstant: 20),
+
+            errorTextField.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 40),
+            errorTextField.trailingAnchor.constraint(equalTo: copyErrorButton.leadingAnchor, constant: -6),
+            errorTextField.centerYAnchor.constraint(equalTo: copyErrorButton.centerYAnchor),
+        ])
+    }
+
+    @objc private func copyErrorText() {
+        let text = errorTextField.stringValue
+        guard !text.isEmpty else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
@@ -104,6 +168,10 @@ final class DropZoneView: NSView {
     func show(_ new: Display) {
         guard new != display else { return }
         display = new
+        let showError = new.detailIsError && !new.detail.isEmpty
+        errorTextField.stringValue = showError ? new.detail : ""
+        errorTextField.isHidden = !showError
+        copyErrorButton.isHidden = !showError
         needsDisplay = true
     }
 
@@ -126,6 +194,11 @@ final class DropZoneView: NSView {
         }
         path.stroke()
 
+        if !display.rows.isEmpty {
+            drawQueueList(in: inset)
+            return
+        }
+
         let tint = isTargeted ? NSColor.controlAccentColor : NSColor.tertiaryLabelColor
         if let glyph = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)?
             .withSymbolConfiguration(.init(pointSize: 34, weight: .light)) {
@@ -147,7 +220,7 @@ final class DropZoneView: NSView {
              color: .secondaryLabelColor,
              baselineY: bounds.midY - 8)
 
-        if !display.detail.isEmpty {
+        if !display.detail.isEmpty && !display.detailIsError {
             draw(display.detail,
                  font: .systemFont(ofSize: 11, weight: .regular),
                  color: .tertiaryLabelColor,
@@ -172,6 +245,65 @@ final class DropZoneView: NSView {
                  font: .systemFont(ofSize: 10, weight: .regular),
                  color: .tertiaryLabelColor,
                  baselineY: inset.minY + 14)
+        }
+    }
+
+    /// Queue list: one row per file — name, status, and a bar (full when done, empty when waiting).
+    private func drawQueueList(in inset: NSRect) {
+        draw(display.headline, font: .systemFont(ofSize: 13, weight: .medium),
+             color: .secondaryLabelColor, baselineY: inset.maxY - 34)
+
+        let rowHeight: CGFloat = 36
+        let left = inset.minX + 24, right = inset.maxX - 24
+        let top = inset.maxY - 50
+        let bottom = inset.minY + 34   // leaves room for the footer caption / overall bar
+        let capacity = max(1, Int((top - bottom) / rowHeight))
+        let rows = display.rows
+        let firstActive = rows.firstIndex { $0.kind == .working } ?? rows.firstIndex { $0.kind == .waiting } ?? 0
+        let start = max(0, min(firstActive - 1, rows.count - capacity))
+        let visible = rows[start..<min(rows.count, start + capacity)]
+
+        let para = NSMutableParagraphStyle()
+        para.lineBreakMode = .byTruncatingMiddle
+        let nameAttrs: [NSAttributedString.Key: Any] = [
+            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: NSColor.labelColor, .paragraphStyle: para]
+
+        var y = top
+        for row in visible {
+            y -= rowHeight
+            let statusColor: NSColor = row.kind == .failed ? .systemRed
+                : row.kind == .done ? .systemGreen : .secondaryLabelColor
+            let statusAttrs: [NSAttributedString.Key: Any] = [
+                .font: NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular), .foregroundColor: statusColor]
+            let statusWidth = min(230, (row.status as NSString).size(withAttributes: statusAttrs).width + 2)
+            (row.status as NSString).draw(
+                in: NSRect(x: right - statusWidth, y: y + 16, width: statusWidth, height: 15), withAttributes: statusAttrs)
+            (row.name as NSString).draw(
+                in: NSRect(x: left, y: y + 16, width: right - left - statusWidth - 10, height: 15), withAttributes: nameAttrs)
+
+            let track = NSRect(x: left, y: y + 8, width: right - left, height: 3)
+            NSColor.separatorColor.setFill()
+            NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
+            let fraction: Double = row.kind == .done ? 1 : (row.kind == .working ? row.progress : 0)
+            if fraction > 0 {
+                (row.kind == .done ? NSColor.systemGreen : NSColor.controlAccentColor).setFill()
+                NSBezierPath(roundedRect: NSRect(x: track.minX, y: track.minY, width: track.width * min(fraction, 1), height: track.height),
+                             xRadius: 1.5, yRadius: 1.5).fill()
+            }
+        }
+
+        if let overall = display.progress {
+            let track = NSRect(x: inset.minX + 18, y: inset.minY + 16, width: inset.width - 36, height: 3)
+            NSColor.separatorColor.setFill()
+            NSBezierPath(roundedRect: track, xRadius: 1.5, yRadius: 1.5).fill()
+            NSColor.controlAccentColor.setFill()
+            NSBezierPath(roundedRect: NSRect(x: track.minX, y: track.minY, width: track.width * min(max(overall, 0), 1), height: 3),
+                         xRadius: 1.5, yRadius: 1.5).fill()
+        }
+
+        let hidden = rows.count - visible.count
+        if hidden > 0 {
+            draw("+\(hidden) more", font: .systemFont(ofSize: 10), color: .tertiaryLabelColor, baselineY: inset.minY + 22)
         }
     }
 

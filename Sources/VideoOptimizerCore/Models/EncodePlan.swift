@@ -65,6 +65,8 @@ public struct Job: Sendable, Codable, Identifiable, Equatable {
     public var resultURL: URL?
     public var resultSize: Int64?
     public var mediaInfo: MediaInfo?
+    /// ffmpeg encoder chosen by the planner (e.g. "hevc_videotoolbox", "libx265"); empty until planned.
+    public var encoderName: String = ""
     /// Set when the user explicitly confirmed "convert anyway" after this exact file
     /// was already refused once by the bloat guard. Skips both the pre-flight and
     /// post-flight guard for this job only — every other setting is unchanged.

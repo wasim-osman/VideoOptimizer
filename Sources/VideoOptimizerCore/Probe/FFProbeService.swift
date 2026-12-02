@@ -97,10 +97,12 @@ public struct FFProbeService: Sendable {
         public let isDefault: Int?
         public let forced: Int?
         public let original: Int?
+        public let attachedPic: Int?
 
         enum CodingKeys: String, CodingKey {
             case isDefault = "default"
             case forced, original
+            case attachedPic = "attached_pic"
         }
     }
 
@@ -143,10 +145,17 @@ extension FFProbeService.FFProbeJSON {
             throw ProbeError.probeFailed("ffprobe returned no streams key")
         }
 
+        var hasVideo = false
         for stream in streams {
             guard let type = stream.codec_type else { continue }
             switch type {
             case "video":
+                // Some MKVs carry cover art as extra "video" streams. The last one
+                // used to overwrite the real movie in MediaInfo, so planning ran on
+                // a 600px JPEG instead of the 1080p source. Take the first stream
+                // that is actually a moving image.
+                guard !hasVideo, stream.disposition?.attachedPic != 1 else { continue }
+                hasVideo = true
                 let v = stream
                 media.video.codecName = v.codec_name ?? ""
                 media.video.width = v.width ?? 0
